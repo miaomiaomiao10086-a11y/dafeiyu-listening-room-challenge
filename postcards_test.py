@@ -77,6 +77,22 @@ class PostcardTest(unittest.TestCase):
         self.assertTrue(self.dialog.recall(file=new))
         self.assertEqual(Path(self.w.engine.current_path),new)
 
+    def test_sample_previews_then_recalls_without_a_file_picker(self):
+        w = self.w
+        w.engine.select(1)
+        w.room.scene.setCurrentIndex(w.room.scene.findData("room"))
+        w.stage.set_view_yaw(180)
+        w.card_button.click()
+        self.dialog.sample_button.click()
+        sample = self.dialog.card
+        self.assertEqual((sample.audio, sample.position, sample.scene, sample.yaw),
+                         ("demo/0", 12310, "harbor", 30))
+        self.assertEqual((w.engine.index, w.room.scene.currentData(), w.stage.view_yaw), (1, "room", 180))
+        self.dialog.recall_button.click()
+        self.assertTrue(wait_for(lambda: w.engine.playing and w.engine.index == 0 and
+                                 sample.position <= w.engine.position_ms < sample.position + 2000))
+        self.assertEqual((w.room.scene.currentData(), w.stage.view_yaw), ("harbor", 30))
+
     def test_legacy_solo_allowed_and_group_photo_rejected_before_preview(self):
         img = QImage(24, 24, QImage.Format_RGB32)
         img.fill(0xffffff)

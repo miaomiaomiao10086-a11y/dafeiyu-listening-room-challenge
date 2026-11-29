@@ -15,6 +15,7 @@ from appearance import label
 from keepsakes import Moment
 from listening import stamp
 from music import BASE, DEMO_TITLES, SUFFIXES
+from paths import ROOT
 
 
 CARD_KEY = "DafeiyuSoloMomentV1"
@@ -169,7 +170,13 @@ class Postcards(QDialog):
         self.preview.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Ignored)
         layout.addWidget(self.preview, 1)
         self.status = label(name="small", wrap=True)
-        layout.addWidget(self.status)
+        preview_actions = QHBoxLayout()
+        preview_actions.addWidget(self.status, 1)
+        self.sample_button = QPushButton("打开示例")
+        self.sample_button.setToolTip("预览大肥鱼的海湾明信片，体验从卡片回听《潮汐来信》")
+        self.sample_button.clicked.connect(self.open_sample)
+        preview_actions.addWidget(self.sample_button)
+        layout.addLayout(preview_actions)
         row = QHBoxLayout()
         self.capture_button = QPushButton("此刻取景")
         self.load_button = QPushButton("打开明信片")
@@ -216,6 +223,10 @@ class Postcards(QDialog):
         path, _ = QFileDialog.getOpenFileName(self, "打开同听明信片", "", "同听明信片 (*.png)")
         if path:
             self.load(path)
+
+    def open_sample(self):
+        if self.load(ROOT / "大肥鱼的海湾明信片.png"):
+            self.status.setText("点「回到这一刻」，和大肥鱼在海湾从 00:12 接着听《潮汐来信》。")
 
     def export(self):
         path, _ = QFileDialog.getSaveFileName(self, "保存同听明信片", "同听明信片.png", "PNG 图片 (*.png)")
