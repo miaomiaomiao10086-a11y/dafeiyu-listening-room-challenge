@@ -60,6 +60,7 @@ class CueModel(QAbstractListModel):
 class LyricReader(QDialog):
     def __init__(self, window):
         super().__init__(window)
+        self.setObjectName("lyricBook")
         self.setWindowTitle("同步歌词本")
         self.setMinimumSize(280, 230)
         self.resize(480, 445)
@@ -83,7 +84,7 @@ class LyricReader(QDialog):
         self.lines.setWordWrap(True)
         self.lines.setTextElideMode(Qt.ElideNone)
         self.lines.setVerticalScrollMode(QAbstractItemView.ScrollPerPixel)
-        self.lines.setStyleSheet("QListView {background:#fffdf6; border:1px solid #d5dace;"
+        self.lines.setStyleSheet("QListView {background:#fffdf6; color:#234438; border:1px solid #d5dace;"
                                  "border-radius:8px;} QListView::item {padding:7px 5px;}")
         self.model = CueModel(self)
         self.lines.setModel(self.model)

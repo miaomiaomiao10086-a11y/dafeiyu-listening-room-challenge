@@ -8,6 +8,7 @@ from unittest.mock import patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PySide6.QtCore import QSettings, Qt, QUrl
+from PySide6.QtGui import QColor, QPalette
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QFileDialog
 
@@ -77,6 +78,27 @@ class ReaderWindow(unittest.TestCase):
         self.engine.player.setSource(QUrl())
         QTest.qWait(65)
         self.temp.cleanup()
+
+    def test_dialogs_and_inactive_lyrics_are_readable_with_a_dark_system_palette(self):
+        saved = APP.palette()
+        self.addCleanup(APP.setPalette, saved)
+        dark = QPalette(saved)
+        dark.setColor(QPalette.Window, QColor("#202020"))
+        dark.setColor(QPalette.WindowText, QColor("#ffffff"))
+        dark.setColor(QPalette.Text, QColor("#ffffff"))
+        APP.setPalette(dark)
+        self.reader.open_button.click()
+        self.w.card_button.click()
+        APP.processEvents()
+        for dialog in (self.reader, self.w.postcards):
+            self.assertGreater(dialog.grab().toImage().pixelColor(2, 2).lightness(), 210)
+        row = self.reader.model.index(2)
+        self.assertNotEqual(self.reader.model.active, row.row())
+        view = self.reader.lines
+        image = view.viewport().grab(view.visualRect(row)).toImage()
+        self.assertTrue(any(image.pixelColor(x, y).lightness() < 100
+                            for y in range(2, image.height()-2) for x in range(3, image.width()-3)))
+        self.assertLess(self.reader.follow.palette().color(QPalette.WindowText).lightness(), 100)
 
     def test_real_click_jump_follow_and_song_switch(self):
         QTest.mouseClick(self.reader.open_button, Qt.LeftButton)

@@ -38,7 +38,9 @@ def style(app):
     app.setFont(QFont("Microsoft YaHei UI", 10))
     app.setWindowIcon(record_icon())
     app.setStyleSheet("""
-      QMainWindow, QWidget#page { background: #f5f3eb; color: #1f4039; }
+      QMainWindow, QWidget#page, QDialog#lyricBook, QDialog#postcardDialog {
+          background: #f5f3eb; color: #1f4039; }
+      QDialog#lyricBook QCheckBox { color: #203e39; }
       QLabel { color: #203e39; }
       QLabel#brand { font-size: 25px; font-weight: 700; }
       QLabel#h1 { font-size: 25px; font-weight: 700; }

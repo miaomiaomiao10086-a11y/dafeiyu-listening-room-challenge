@@ -158,6 +158,7 @@ def read_card(path):
 class Postcards(QDialog):
     def __init__(self, window):
         super().__init__(window)
+        self.setObjectName("postcardDialog")
         self.window = window
         self.card = None
         self.image = QImage()
