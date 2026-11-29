@@ -1,0 +1,2 @@
+PySide6==6.11.2
+winsdk==1.0.0b10; sys_platform == "win32" and python_version == "3.11"

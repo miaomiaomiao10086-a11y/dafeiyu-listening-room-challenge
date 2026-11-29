@@ -1,0 +1,12 @@
+这份 Windows x64 个人预览由 PyInstaller 的 onedir 模式封装。FishListeningRoom.exe 与旁边的 _internal 目录放在一起即可运行。界面和本地播放使用 PySide6 / Qt 6.11.2，系统播放器接口使用 Python/WinRT 的 winsdk 1.0.0b10。介质解码使用本机 PySide6 发行包附带的 FFmpeg 7.1.5，其 avutil 库标识为 “LGPL version 2.1 or later”。对应的 LGPL 2.1 许可证全文同目录保存。Qt / Python 包、Python 运行时及引导程序的许可文本或原包元数据在便携目录的 licenses 下。
+
+本地播放和试听曲不使用麦克风，不录制扬声器，不读取聊天。Windows 系统联动只使用本机当前登录会话里的系统媒体接口和播放器主动提供的信息，应用无需提升为管理员。同听室的音频和图片按照“音乐来源.md”和“角色素材来源.md”中记录的来源保留。
+
+Source 目录是本次适配所用的对应源码。按 README 安装 Python 3.11 和 requirements.txt 后可以直接运行 app.py。如需重建免安装版，请在该虚拟环境额外安装 PyInstaller 6.22.3，然后在 Source 目录打开 PowerShell，运行 .\build_windows.ps1。默认产物位于 dist\FishListeningRoom。Qt、FFmpeg 等共享库在 _internal 目录中动态加载。
+
+相关上游
+Qt for Python    https://doc.qt.io/qtforpython/
+Qt Multimedia   https://code.qt.io/cgit/qt/qtmultimedia.git/
+FFmpeg          https://ffmpeg.org/
+Python/WinRT    https://github.com/pywinrt/python-winsdk
+PyInstaller     https://pyinstaller.org/
