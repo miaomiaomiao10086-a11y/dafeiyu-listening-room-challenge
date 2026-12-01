@@ -14,7 +14,7 @@ import wave
 
 from PySide6.QtCore import QCoreApplication
 
-from music import BASE, MusicEngine
+from music import BASE, DEMO_TITLES, MusicEngine
 from upstream.deskpet_timeline import _timeline_snapshot
 from upstream.system_media import WindowsSessions, _is_self
 
@@ -160,10 +160,20 @@ class MusicTests(unittest.TestCase):
         self.assertTrue(_is_self("SDU.WhaleListeningRoom"))
         self.assertTrue(_is_self(r"C:\Python\pythonw.exe"))
         self.assertFalse(_is_self("Example.External"))
-        for path in (BASE/"audio").glob("*.wav"):
+        for title in DEMO_TITLES:
+            path = BASE / "audio" / (title + ".wav")
             with wave.open(str(path),"rb") as wav:
                 self.assertEqual(wav.getnchannels(),2)
                 self.assertTrue(45 <= wav.getnframes()/wav.getframerate() <= 70)
+
+    def test_pickup_tones_are_distinct_short_effects(self):
+        sounds = []
+        for index in range(1, 4):
+            with wave.open(str(BASE / "audio" / f"note-{index}.wav"), "rb") as wav:
+                self.assertEqual((wav.getnchannels(), wav.getsampwidth()), (1, 2))
+                self.assertAlmostEqual(wav.getnframes() / wav.getframerate(), 0.46, places=2)
+                sounds.append(wav.readframes(wav.getnframes()))
+        self.assertEqual(len(set(sounds)), 3)
 
     def test_windows_adapter_with_controlled_projection(self):
         """Exercise WinRT capability and target selection without sending system commands."""

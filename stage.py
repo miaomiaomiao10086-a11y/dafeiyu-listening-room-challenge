@@ -15,6 +15,8 @@ from PySide6.QtGui import (
 from PySide6.QtWidgets import QApplication, QMenu, QSizePolicy, QWidget
 from model_renderer import model_renderer
 from performance_tools import Beat
+from room_walk import (FREE, FRONT_MASK, RoomWalk, body_height, distance, marker_center,
+                       paint_markers, project, unproject, view_rect, walkable)
 
 
 DIALOGUE = {
@@ -27,6 +29,9 @@ DIALOGUE = {
 class Stage(QWidget):
     performanceChanged = Signal()
     viewYawChanged = Signal(float)
+    room_status_changed = Signal(str)
+    room_activity_changed = Signal()
+    room_note_collected = Signal(int)
     beat_seconds = 2.9
 
     def __init__(self, root: Path, parent=None):
@@ -71,6 +76,9 @@ class Stage(QWidget):
         self._playback_message = ""
         self._playback_until = 0.0
         self._floating = False
+        self.room_walk = None
+        self._last_walk_tick = 0.
+        self._rest_feet = {}
         self._clock = QTimer(self, interval=42)
         self._clock.timeout.connect(self._tick)
 
@@ -81,8 +89,96 @@ class Stage(QWidget):
         if scene not in {"harbor", "room"} or scene == self.scene:
             return
         self.scene = scene
+        if scene != "room":
+            self.set_exploring(False)
         if scene == "room" and not self._floating and self._room_photo.isNull():
             self._room_photo.load(str(self.root / "assets" / "room.jpg"))
+        self.update()
+
+    @property
+    def exploring(self):
+        return self.room_walk is not None
+
+    @property
+    def room_game_active(self):
+        return bool(self.room_walk and self.room_walk.game)
+
+    @property
+    def room_game_complete(self):
+        return bool(self.room_walk and self.room_walk.collected == 3)
+
+    @property
+    def room_status(self):
+        return self.room_walk.status if self.room_walk else ""
+
+    def _room_state(self):
+        return self.exploring, self.room_game_active, self.room_game_complete
+
+    def _publish_room(self, before):
+        if before != self._room_state():
+            self.room_activity_changed.emit()
+        self.room_status_changed.emit(self.room_status)
+        self._sync_timer()
+        self.update()
+
+    def set_exploring(self, enabled):
+        enabled = bool(enabled)
+        if enabled and (self._floating or self.scene != "room" or self._room_photo.isNull()):
+            return False
+        if self.exploring != enabled:
+            before = self._room_state()
+            self.room_walk = RoomWalk(self.view_yaw) if enabled else None
+            self._last_walk_tick = time.monotonic()
+            self._backdrop_key = None
+            self._tap_press = None
+            self._publish_room(before)
+        return True
+
+    def start_room_game(self):
+        if not self.set_exploring(True):
+            return False
+        before = self._room_state()
+        self.room_walk.start_game()
+        self._publish_room(before)
+        return True
+
+    def stop_room_game(self):
+        if not self.exploring:
+            return False
+        before = self._room_state()
+        self.room_walk.stop_game()
+        self._publish_room(before)
+        return True
+
+    def _room_view(self):
+        return view_rect(self.width(), self.height())
+
+    def _room_click(self, point):
+        walk = self.room_walk
+        view = self._room_view()
+        target = unproject(QPointF(point), view)
+        note = walk.note
+        marker_hit = (note is not None and
+                      (distance(marker_center(note, view), point) < 20 or
+                       distance(project(note, view), point) < 11))
+        if marker_hit:
+            target = note
+        elif self.character_at(point) == 0:
+            walk.cancel_walk()
+            self.tap_character(0)
+            return
+        if walkable(target) and walk.go(target):
+            self._last_walk_tick = time.monotonic()
+            self.stop_performance()
+            if self.reaction:
+                self.reaction = ""
+                self.performanceChanged.emit()
+            if not self.room_game_complete:
+                walk.status = walk.hint() if walk.game else FREE
+        else:
+            walk.status = walk.hint() if walk.game else "这里不能落脚。试试厨房和电视柜前的空地。"
+        self.room_status_changed.emit(self.room_status)
+        self._sync_timer()
         self.update()
 
     def set_cast(self, main: dict, partner=None):
@@ -107,6 +203,8 @@ class Stage(QWidget):
     def react(self, kind: str):
         if kind not in DIALOGUE:
             return
+        if self.room_walk:
+            self.room_walk.cancel_walk()
         self._manual_view = False
         self.reaction = kind
         self.performance = ""
@@ -119,6 +217,8 @@ class Stage(QWidget):
     def start_performance(self, name, beats):
         if not beats or any(b.speaker < 0 or b.speaker >= len(self.cast) for b in beats):
             return
+        if self.room_walk:
+            self.room_walk.cancel_walk()
         self._manual_view = False
         self.reaction = ""
         self.performance = name
@@ -169,6 +269,8 @@ class Stage(QWidget):
         self.start_performance("tap", beats)
 
     def character_at(self, position):
+        if self.room_walk and FRONT_MASK.contains(unproject(QPointF(position), self._room_view())):
+            return None
         for i, transform, target, face in reversed(self._hit_shapes):
             inverse, ok = transform.inverted()
             if not ok:
@@ -186,6 +288,11 @@ class Stage(QWidget):
         if not math.isfinite(degrees):
             return
         yaw = float(degrees) % 360.0
+        if self.room_walk is not None:
+            self.room_walk.cancel_walk()
+            self.room_walk.yaw = yaw
+            self._sync_timer()
+            self.update()
         if self._manual_view and yaw == self.view_yaw:
             return
         self.view_yaw = yaw
@@ -217,7 +324,7 @@ class Stage(QWidget):
     def mousePressEvent(self, event):
         if event.button() == Qt.MouseButton.LeftButton:
             self._tap_press = event.position()
-            self._drag_yaw = self.view_yaw
+            self._drag_yaw = self.room_walk.yaw if self.exploring else self.view_yaw
             self._orbit_drag = False
             event.accept()
             return
@@ -236,7 +343,10 @@ class Stage(QWidget):
     def mouseReleaseEvent(self, event):
         if event.button() == Qt.MouseButton.LeftButton and self._tap_press is not None:
             if not self._orbit_drag and (event.position() - self._tap_press).manhattanLength() < QApplication.startDragDistance():
-                self.tap_character(self.character_at(event.position()))
+                if self.exploring:
+                    self._room_click(event.position())
+                else:
+                    self.tap_character(self.character_at(event.position()))
             self._tap_press = None
             event.accept()
             return
@@ -254,13 +364,25 @@ class Stage(QWidget):
         return None
 
     def _sync_timer(self):
-        active = self.isVisible() and (self.playing or self.reaction or self.performance or time.monotonic() < self._playback_until)
+        moving = self.room_walk and self.room_walk.path
+        active = self.isVisible() and (self.playing or self.reaction or self.performance or moving or time.monotonic() < self._playback_until)
         if active and not self._clock.isActive():
             self._clock.start()
         elif not active and self._clock.isActive():
             self._clock.stop()
 
     def _tick(self):
+        if self.room_walk and self.room_walk.path:
+            now = time.monotonic()
+            before = self._room_state()
+            previous = self.room_status
+            collected = self.room_walk.collected
+            self.room_walk.step(now - self._last_walk_tick)
+            self._last_walk_tick = now
+            if self.room_walk.collected != collected:
+                self.room_note_collected.emit(self.room_walk.collected)
+            if self.room_status != previous:
+                self._publish_room(before)
         if self.performance and self.current_beat(time.monotonic()) is None:
             self.stop_performance()
         if self.reaction and time.monotonic() - self._sequence_start >= 4.6:
@@ -269,6 +391,7 @@ class Stage(QWidget):
         self.update()
 
     def hideEvent(self, event):
+        self.set_exploring(False)
         self._clear_deferred_click()
         self._clock.stop()
         super().hideEvent(event)
@@ -288,7 +411,7 @@ class Stage(QWidget):
         now = time.monotonic()
         if not self._floating:
             dpr = self.devicePixelRatioF()
-            key = (self.width(), self.height(), dpr, self.scene)
+            key = (self.width(), self.height(), dpr, self.scene, self.exploring)
             if key != self._backdrop_key:
                 self._backdrop = QPixmap(round(self.width() * dpr), round(self.height() * dpr))
                 self._backdrop.setDevicePixelRatio(dpr)
@@ -302,7 +425,10 @@ class Stage(QWidget):
                 background.end()
                 self._backdrop_key = key
             painter.drawPixmap(0, 0, self._backdrop)
-            self._paint_record(painter, now)
+            if self.exploring:
+                paint_markers(painter, self.room_walk, self._room_view())
+            else:
+                self._paint_record(painter, now)
         self._paint_cast(painter, now)
         painter.end()
 
@@ -314,6 +440,10 @@ class Stage(QWidget):
         p.setClipPath(frame)
         p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
         photo = self._room_photo
+        if self.exploring:
+            p.drawPixmap(self._room_view(), photo, QRectF(photo.rect()))
+            p.restore()
+            return
         scale = max(w / photo.width(), h / photo.height())
         sw, sh = w / scale, h / scale
         source = QRectF((photo.width()-sw)/2, (photo.height()-sh)/2, sw, sh)
@@ -427,7 +557,8 @@ class Stage(QWidget):
         return t * t * (3 - 2 * t)
 
     def _turn_to(self, target, elapsed, duration):
-        shortest = (target - self.view_yaw + 180) % 360 - 180
+        yaw = self.room_walk.yaw if self.room_walk else self.view_yaw
+        shortest = (target - yaw + 180) % 360 - 180
         return shortest * self._turn_envelope(elapsed, duration)
 
     def _ground_contact(self, frame):
@@ -478,26 +609,55 @@ class Stage(QWidget):
             turn = self._turn_to(gesture_yaw, phrase_time, self.beat_seconds)
             tilt += 2.3 * math.sin(math.pi * phrase_time / self.beat_seconds)
 
-        self.display_yaw = (self.view_yaw + (0 if self._manual_view else turn)) % 360
-        face = self.model.frame(self.display_yaw)
+        walk = self.room_walk
+        origin_x = w / 2
+        base_yaw = walk.yaw if walk else self.view_yaw
+        self.display_yaw = (base_yaw + (0 if self._manual_view else turn)) % 360
+        if walk:
+            view = self._room_view()
+            anchor = project(walk.position, view)
+            origin_x, floor = anchor.x(), anchor.y()
+            cap = body_height(walk.position) * view.width()/1400
+        if walk and walk.path:
+            dy = tilt = 0.
+            face = self.model.frame(self.display_yaw, walk_phase=walk.phase, stride=walk.stride)
+        else:
+            face = self.model.frame(self.display_yaw)
         if face.isNull():
             return
         ratio = min(w * .82 / face.width(), cap / face.height())
         width, height = face.width() * ratio, face.height() * ratio
         local = QRectF(-width / 2, -height, width, height)
-        rect = local.translated(w / 2, floor)
+        foot_x, foot_y, span = self._ground_contact(face)
+        if walk:
+            # Centre the skeleton on the standing footprint. Tracking the active
+            # shoe would pull the whole body sideways on every change of support.
+            sector = round(self.display_yaw / 15) * 15 % 360
+            if sector not in self._rest_feet:
+                self._rest_feet[sector] = self._ground_contact(self.model.frame(sector))
+            sole_x, sole_y, _ = self._rest_feet[sector]
+            floor += (1 - sole_y)*height
+            origin_x -= (sole_x - .5)*width
+        rect = local.translated(origin_x, floor)
         p.save()
         p.setPen(Qt.PenStyle.NoPen)
         p.setBrush(QColor(92, 68, 48, 31))
-        foot_x, foot_y, span = self._ground_contact(face)
-        contact = QPointF(w / 2 + dx + (foot_x - .5) * width, floor + (foot_y - 1) * height)
+        contact = QPointF(origin_x + dx + (foot_x - .5) * width, floor + (foot_y - 1) * height)
         p.drawEllipse(contact, width * (.045 + .72 * span), max(2.0, height * .012))
-        p.translate(w / 2 + dx, floor + dy)
+        p.translate(origin_x + dx, floor + dy)
         p.rotate(tilt)
         p.drawPixmap(local, face, QRectF(face.rect()))
         self._hit_shapes.append((0, p.worldTransform(), local, face))
         p.restore()
 
+        if walk:
+            p.save()
+            p.setClipRect(rect.adjusted(-10,-14,10,8), Qt.ClipOperation.IntersectClip)
+            p.translate(view.topLeft())
+            p.scale(view.width()/1400, view.height()/1000)
+            p.setClipPath(FRONT_MASK, Qt.ClipOperation.IntersectClip)
+            p.drawPixmap(0, 0, self._room_photo)
+            p.restore()
         if self.reaction:
             self._paint_prop(p, rect, now)
         line = self._dialogue(now)

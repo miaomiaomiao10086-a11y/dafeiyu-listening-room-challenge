@@ -7,16 +7,18 @@ import math
 import os
 from pathlib import Path
 import struct
+import zlib
 
 from PySide6.QtCore import QByteArray, QBuffer, QIODevice, QSize
 from PySide6.QtGui import (
     QGuiApplication, QImageReader, QMatrix4x4, QOffscreenSurface, QOpenGLContext,
-    QPixmap, QSurfaceFormat, QVector3D,
+    QPainter, QPixmap, QSurfaceFormat, QVector3D, QVector4D,
 )
 from PySide6.QtOpenGL import (
     QOpenGLBuffer, QOpenGLFramebufferObject, QOpenGLShader, QOpenGLShaderProgram,
     QOpenGLTexture, QOpenGLVertexArrayObject,
 )
+from gait import ANGLE_STEP, GLSL, PATCH, PHASES, STRENGTHS, limb_pose
 
 
 MODEL_NAME = "dafeiyu-002.glb"
@@ -30,9 +32,12 @@ uniform mat4 projection;
 out vec3 N;
 out vec3 P;
 out vec2 uv;
+""" + GLSL + """
 void main() {
-    P = (view * vec4(position, 1.0)).xyz;
-    N = mat3(view) * normal;
+    vec3 p = position, n = normal;
+    applyGait(p, n);
+    P = (view * vec4(p, 1.0)).xyz;
+    N = mat3(view) * n;
     uv = texcoord;
     gl_Position = projection * vec4(P, 1.0);
 }
@@ -92,6 +97,8 @@ class MeshRenderer:
         self.buffers = []
         self.textures = []
         self.cache = OrderedDict()
+        self.atlases = OrderedDict()
+        self.still_layers = OrderedDict()
         self.reason = ""
         self.backend = "fallback"
         if os.environ.get("DAFEIYU_MODEL_BACKEND") == "fallback":
@@ -100,7 +107,7 @@ class MeshRenderer:
             self._setup_context()
             self._upload()
             self.backend = "opengl"
-        except (RuntimeError, OSError, ValueError, KeyError, IndexError, struct.error) as exc:
+        except (RuntimeError, OSError, ValueError, KeyError, IndexError, struct.error, zlib.error) as exc:
             self.reason = str(exc)
             self.close()
 
@@ -159,6 +166,20 @@ class MeshRenderer:
             acc, view = upload(prim["attributes"][attribute], QOpenGLBuffer.VertexBuffer)
             self.program.enableAttributeArray(i)
             self.program.setAttributeBuffer(i, acc["componentType"], acc.get("byteOffset",0), width, view.get("byteStride",0))
+        mask = zlib.decompress((self.folder / "walk" / "weights.z").read_bytes())
+        vertex_count = doc["accessors"][prim["attributes"]["POSITION"]]["count"]
+        if len(mask) != 2 * vertex_count:
+            raise ValueError("步态权重与原模型顶点数量不符")
+        weights = QOpenGLBuffer(QOpenGLBuffer.VertexBuffer)
+        if not weights.create() or not weights.bind():
+            raise RuntimeError("无法上传步态顶点权重")
+        weights.allocate(mask, len(mask))
+        self.buffers.append(weights)
+        self.program.enableAttributeArray(3)
+        # Qt normalizes GL_UNSIGNED_BYTE vertex attributes to 0..1.
+        self.program.setAttributeBuffer(3, 0x1401, 0, 2, 0)
+        self.walk_uniform = self.program.uniformLocation("walking")
+        self.bone_uniforms = [self.program.uniformLocation(f"bones[{i}]") for i in range(10)]
         indices, _ = upload(prim["indices"], QOpenGLBuffer.IndexBuffer)
         self.count = indices["count"]
         self.index_type = indices["componentType"]
@@ -192,7 +213,7 @@ class MeshRenderer:
             raise RuntimeError("模型帧缓冲不可用")
         self.context.doneCurrent()
 
-    def _render(self, degrees):
+    def _render(self, degrees, step=None, strength=1.0):
         if not self.context.makeCurrent(self.surface):
             raise RuntimeError("三维绘图上下文已断开")
         try:
@@ -211,6 +232,12 @@ class MeshRenderer:
             projection.ortho(-0.516,0.516,-0.516,0.516,0.1,5.0)
             self.program.setUniformValue(self.program.uniformLocation("view"), view)
             self.program.setUniformValue(self.program.uniformLocation("projection"), projection)
+            self.program.setUniformValue(self.walk_uniform, int(step is not None))
+            if step is not None:
+                t = step / PHASES
+                pose = limb_pose(t, strength) + limb_pose(t + .5, strength)
+                for location, values in zip(self.bone_uniforms, pose):
+                    self.program.setUniformValue(location, QVector4D(*values))
             for i, tex in enumerate(self.textures):
                 tex.bind(i)
             self.vao.bind()
@@ -223,22 +250,68 @@ class MeshRenderer:
         finally:
             self.context.doneCurrent()
 
-    def frame(self, yaw_degrees):
-        key = round(yaw_degrees) % 360
+    def _fallback_frame(self, yaw, step, strength):
+        if step is None:
+            return QPixmap(str(self.folder / "fallback" / f"{yaw:03}.png"))
+        base = self.frame(yaw)
+        atlas_key = yaw, strength
+        if atlas_key not in self.atlases:
+            filename = f"{yaw:03}-{round(strength*100):03}.webp"
+            self.atlases[atlas_key] = QPixmap(str(self.folder / "walk" / filename))
+            if len(self.atlases) > 3:
+                self.atlases.popitem(last=False)
+        self.atlases.move_to_end(atlas_key)
+        atlas = self.atlases[atlas_key]
+        if atlas.isNull() or base.isNull():
+            return base
+        x, y, w, h = PATCH
+        if yaw not in self.still_layers:
+            stencil = QPixmap(str(self.folder / "walk" / f"{yaw:03}-mask.png"))
+            if stencil.isNull():
+                return base
+            fixed = QPixmap(base)
+            painter = QPainter(fixed)
+            painter.setCompositionMode(QPainter.CompositionMode.CompositionMode_DestinationOut)
+            painter.drawPixmap(x, y, stencil)
+            painter.end()
+            self.still_layers[yaw] = fixed
+            if len(self.still_layers) > 3:
+                self.still_layers.popitem(last=False)
+        self.still_layers.move_to_end(yaw)
+        result = QPixmap(self.still_layers[yaw])
+        painter = QPainter(result)
+        painter.drawPixmap(x, y, atlas, (step%4)*w, (step//4)*h, w, h)
+        painter.end()
+        return result
+
+    def frame(self, yaw_degrees, walk_phase=None, stride=1.0):
+        yaw = round(yaw_degrees) % 360
+        step = None
+        strength = 0.0
+        if walk_phase is not None and stride > 0.0:
+            step = round((walk_phase % 1.0) * PHASES) % PHASES
+            strength = min(1.0, stride)
         if self.backend == "fallback":
-            key = (round(key / 15) * 15) % 360
+            yaw = (round(yaw / ANGLE_STEP) * ANGLE_STEP) % 360
+            if step is not None:
+                strength = min((0.0,) + STRENGTHS, key=lambda s: abs(s - strength))
+        else:
+            strength = round(strength * 12) / 12
+        if strength == 0.0:
+            step = None
+        key = yaw, step, strength
         if key in self.cache:
             self.cache.move_to_end(key)
             return self.cache[key]
         if self.backend == "opengl":
             try:
-                pix = self._render(key)
+                pix = self._render(yaw, step, strength)
             except RuntimeError as exc:
                 self.reason = str(exc)
                 self.close()
-                return self.frame(key)
+                return self.frame(yaw, walk_phase, stride)
         else:
-            pix = QPixmap(str(self.folder / "fallback" / f"{key:03}.png"))
+            pix = self._fallback_frame(yaw, step, strength)
         self.cache[key] = pix
         if len(self.cache) > 24:
             self.cache.popitem(last=False)
@@ -247,6 +320,8 @@ class MeshRenderer:
     def close(self):
         self.backend = "fallback"
         self.cache.clear()
+        self.atlases.clear()
+        self.still_layers.clear()
         if self.context and self.surface and self.context.makeCurrent(self.surface):
             for obj in self.buffers + self.textures:
                 obj.destroy()

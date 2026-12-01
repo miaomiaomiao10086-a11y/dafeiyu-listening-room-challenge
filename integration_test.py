@@ -39,6 +39,27 @@ class IntegratedRoom(unittest.TestCase):
         self.w.close()
         self.dir.cleanup()
 
+    def test_room_walk_uses_shared_music_and_restores_the_listening_layout(self):
+        w = self.w
+        w.resize(820, 590)
+        w.nav[1].click()
+        w.explore_button.click()
+        self.assertTrue(wait_for(lambda: w.stage.exploring and w.stage.width() > 700))
+        self.assertTrue(w.room.walk_play.isVisible() and w.room.game_button.isVisible())
+        self.assertFalse(w.room.queue.isVisible())
+        w.room.walk_play.click()
+        self.assertTrue(wait_for(lambda: w.engine.playing and w.engine.position_ms > 100))
+        w.room.walk_next.click()
+        self.assertTrue(wait_for(lambda: w.engine.index == 1 and w.engine.playing))
+        w.room.game_button.click()
+        self.assertTrue(w.stage.room_game_active)
+        w.room.game_button.click()
+        self.assertFalse(w.stage.room_game_active)
+        w.nav[0].click()
+        self.assertTrue(w.room.queue.isVisible() and w.room.play.isVisible())
+        self.assertTrue(w.engine.playing)
+        self.assertFalse(w.stage.exploring or w.explore_button.isChecked())
+
     def test_gallery_and_float_share_one_player(self):
         w = self.w
         self.assertEqual([r["id"] for r in w.stage.cast], ["fish"])

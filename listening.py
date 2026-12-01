@@ -66,10 +66,25 @@ class Listening(QWidget):
             button.clicked.connect(lambda checked=False, c=command: self.stage.react(c))
             actions.addWidget(button)
             self.reactions[command] = button
+        self.game_button = QPushButton("开始寻音符")
+        self.game_button.setToolTip("在起居室找齐三枚音符")
+        self.game_button.hide()
+        actions.addWidget(self.game_button)
+        self.game_status = label(name="small", wrap=True)
+        self.game_status.setAccessibleName("房间漫游进度")
+        self.game_status.hide()
+        actions.addWidget(self.game_status, 1)
         actions.addStretch()
+        self.walk_play = QPushButton("播放音乐")
+        self.walk_play.clicked.connect(engine.toggle)
+        self.walk_next = tool_button(self, "下一首", QStyle.SP_MediaSkipForward, engine.next)
+        for button in (self.walk_play, self.walk_next):
+            button.hide()
+            actions.addWidget(button)
         left.addLayout(actions)
 
         player, controls = card()
+        self.player_card = player
         self.title = label(name="song")
         self.title.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
         self.meta = label(name="small")
@@ -113,6 +128,7 @@ class Listening(QWidget):
         layout.addLayout(left, 7)
 
         side, side_stack = card()
+        self.library_card = side
         side.setMinimumWidth(240)
         side.setMaximumWidth(340)
         side_stack.addWidget(label("音乐来源", "h2"))
@@ -221,6 +237,10 @@ class Listening(QWidget):
         self.meta.setText("  ·  ".join(str(x) for x in (m.artist, m.source_label) if x))
         self.play.setText("暂停" if m.playing else "播放")
         self.play.setEnabled(m.transport_supported)
+        self.walk_play.setText("暂停音乐" if m.playing else "播放音乐")
+        self.walk_play.setToolTip(title)
+        self.walk_play.setEnabled(m.transport_supported)
+        self.walk_next.setEnabled(m.can_next)
         self.prev.setEnabled(m.can_previous)
         self.next.setEnabled(m.can_next)
         self.bar.setEnabled(m.can_seek and m.duration_ms > 0)

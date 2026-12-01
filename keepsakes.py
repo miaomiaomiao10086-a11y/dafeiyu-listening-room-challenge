@@ -64,6 +64,7 @@ class Keepsakes:
         if m.current_path != mark.path:
             self.room.book_status.setText("这首歌已经移走，暂时无法回放。")
             return False
+        self.window.stage.set_exploring(False)
         self.room.scene.setCurrentIndex(max(0, self.room.scene.findData(mark.scene)))
         self.window.stage.set_view_yaw(mark.yaw)
         if not m.playing:

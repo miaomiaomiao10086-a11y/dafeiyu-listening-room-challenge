@@ -1,7 +1,8 @@
 import sys
 
-from PySide6.QtCore import QSettings, Qt
+from PySide6.QtCore import QSettings, QSignalBlocker, Qt, QUrl
 from PySide6.QtGui import QShortcut, QKeySequence
+from PySide6.QtMultimedia import QSoundEffect
 from PySide6.QtWidgets import (QApplication, QFrame, QHBoxLayout, QMainWindow, QPushButton,
                                QStackedWidget, QVBoxLayout, QWidget)
 
@@ -53,6 +54,10 @@ class Window(QMainWindow):
             button.clicked.connect(lambda checked=False, i=index: self.navigate(i))
             self.header.addWidget(button)
             self.nav.append(button)
+        self.explore_button = QPushButton("房间漫游")
+        self.explore_button.setCheckable(True)
+        self.explore_button.setToolTip("进入大肥鱼的起居室，点地板走动，或和她一起找音符")
+        self.header.insertWidget(self.header.indexOf(self.nav[1]), self.explore_button)
         self.float_btn = QPushButton("放到桌面")
         self.float_btn.setToolTip("缩成透明浮宠；双击播放或暂停，右键返回同听室")
         self.float_btn.clicked.connect(self.float_out)
@@ -87,12 +92,61 @@ class Window(QMainWindow):
         self.card_button.setToolTip("为当前歌曲制作同听明信片，或打开以前保存的一张")
         self.card_button.clicked.connect(self.postcards.present)
         self.header.insertWidget(self.header.indexOf(self.float_btn), self.card_button)
+        self.explore_button.clicked.connect(self.toggle_exploring)
+        self.room.game_button.clicked.connect(self.toggle_room_game)
+        self.stage.room_status_changed.connect(self.room.game_status.setText)
+        self.stage.room_activity_changed.connect(self.sync_room_activity)
+        self.note_sounds = []
+        self.stage.room_note_collected.connect(self.play_room_note)
         self.navigate(0)
 
     def navigate(self, index):
+        self.stage.set_exploring(False)
         self.pages.setCurrentIndex(index)
+        self.sync_room_activity()
+
+    def toggle_exploring(self, enabled):
+        if enabled:
+            self.pages.setCurrentIndex(0)
+            self.room.scene.setCurrentIndex(self.room.scene.findData("room"))
+        self.stage.set_exploring(enabled)
+
+    def toggle_room_game(self):
+        if self.stage.room_game_active:
+            self.stage.stop_room_game()
+        else:
+            if not self.note_sounds:
+                for index in range(1, 4):
+                    tone = QSoundEffect(self)
+                    tone.setSource(QUrl.fromLocalFile(str(ROOT / "audio" / f"note-{index}.wav")))
+                    self.note_sounds.append(tone)
+            self.stage.start_room_game()
+
+    def play_room_note(self, number):
+        if 1 <= number <= len(self.note_sounds) and not self.engine.output.isMuted():
+            tone = self.note_sounds[number - 1]
+            tone.setVolume(0.45 * self.engine.output.volume())
+            tone.play()
+
+    def sync_room_activity(self):
+        exploring = self.stage.exploring
+        with QSignalBlocker(self.explore_button):
+            self.explore_button.setChecked(exploring)
         for i, button in enumerate(self.nav):
-            button.setChecked(i == index)
+            button.setChecked(i == self.pages.currentIndex() and not exploring)
+        for widget in (self.room.player_card, self.room.library_card, self.room.scene,
+                       *self.room.reactions.values(), self.performance.button, self.performance.yaw_label,
+                       self.performance.yaw_slider, self.performance.yaw_value, self.performance.yaw_reset):
+            widget.setVisible(not exploring)
+        for widget in (self.room.game_button, self.room.game_status, self.room.walk_play, self.room.walk_next):
+            widget.setVisible(exploring)
+        self.room.game_status.setText(self.stage.room_status)
+        if self.stage.room_game_active:
+            self.room.game_button.setText("结束本局")
+        elif self.stage.room_game_complete:
+            self.room.game_button.setText("再玩一次")
+        else:
+            self.room.game_button.setText("开始寻音符")
 
     def set_scene(self):
         scene = self.room.scene.currentData()
@@ -105,6 +159,7 @@ class Window(QMainWindow):
             self.floating.set_music(m.playing, m.title, m.energy, m.mode)
 
     def float_out(self):
+        self.stage.set_exploring(False)
         self.floating.show()
         self.sync_float()
         self.hide()
