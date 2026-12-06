@@ -5,6 +5,7 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from PySide6.QtCore import QSettings, Qt
 from PySide6.QtTest import QTest
@@ -13,6 +14,7 @@ from PySide6.QtWidgets import QApplication
 from app import Window
 from appearance import style
 from lyrics import TimedText
+from room_walk import marker_center
 
 
 APP = QApplication.instance() or QApplication([])
@@ -59,6 +61,85 @@ class IntegratedRoom(unittest.TestCase):
         self.assertTrue(w.room.queue.isVisible() and w.room.play.isVisible())
         self.assertTrue(w.engine.playing)
         self.assertFalse(w.stage.exploring or w.explore_button.isChecked())
+
+    def finish_note_game(self):
+        w = self.w
+        for number in (1, 2, 3):
+            self.assertFalse(w.room.melody_button.isVisible())
+            pos = marker_center(w.stage.room_walk.note, w.stage._room_view()).toPoint()
+            QTest.mouseClick(w.stage, Qt.LeftButton, pos=pos)
+            for _ in range(650):
+                w.stage._last_walk_tick -= .045
+                w.stage._tick()
+                if not w.stage.room_walk.path:
+                    break
+            self.assertEqual(w.stage.room_walk.collected, number)
+        APP.processEvents()
+        self.assertEqual(w.collected_notes, [1, 2, 3])
+        self.assertTrue(w.room.melody_button.isVisible())
+
+    def test_melody_replays_stops_and_resets_without_changing_the_player(self):
+        w, room = self.w, self.w.room
+        w.resize(820, 590)
+        w.explore_button.click()
+        room.game_button.click()
+        self.assertTrue(wait_for(lambda: w.stage.width() > 700))
+        self.finish_note_game()
+        room.walk_play.click()
+        self.assertTrue(wait_for(lambda: w.engine.playing and w.engine.position_ms > 100))
+        start = w.engine.position_ms
+        with patch.object(w, "play_room_note", wraps=w.play_room_note) as play_note:
+            room.melody_button.click()
+            APP.processEvents()
+            self.assertEqual(room.melody_button.text(), "停止小曲")
+            self.assertEqual(w.width(), 820)
+            row = (room.game_button, room.melody_button, room.game_status, room.walk_play, room.walk_next)
+            self.assertTrue(all(room.rect().contains(item.geometry()) for item in row))
+            self.assertTrue(all(a.geometry().right() < b.geometry().left() for a, b in zip(row, row[1:])))
+            self.assertLessEqual(room.game_status.heightForWidth(room.game_status.width()), room.game_status.height())
+            self.assertTrue(wait_for(lambda: not w.melody_timer.isActive()))
+            self.assertEqual([c.args[0] for c in play_note.call_args_list], [1, 2, 3, 2, 3, 1])
+            self.assertEqual(room.melody_button.text(), "听小曲")
+            self.assertTrue(w.engine.playing and w.engine.index == 0 and w.engine.position_ms > start)
+            self.assertFalse(any(t.isPlaying() for t in w.note_sounds))
+            room.melody_button.click()
+            room.melody_button.click()
+            self.assertFalse(w.melody_timer.isActive())
+            room.melody_button.click()
+            with patch.object(w.note_sounds[0], "stop") as stop:
+                room.game_button.click()
+                stop.assert_called()
+            self.assertFalse(w.melody_timer.isActive() or room.melody_button.isVisible())
+            self.assertEqual(w.collected_notes, [])
+            QTest.qWait(350)
+            self.assertEqual(play_note.call_count, 8)
+            self.finish_note_game()
+            room.melody_button.click()
+            w.nav[0].click()
+            self.assertFalse(w.melody_timer.isActive() or room.melody_button.isVisible())
+            self.assertEqual(w.collected_notes, [])
+            self.assertTrue(w.engine.playing)
+
+    def test_note_effects_follow_volume_and_mute(self):
+        w = self.w
+        w.explore_button.click()
+        w.room.game_button.click()
+        w.engine.set_volume(40)
+        self.assertEqual(len(w.note_sounds), 3)
+        for tone in w.note_sounds:
+            self.assertAlmostEqual(tone.volume(), .18, places=4)
+        with patch.object(w.note_sounds[0], "play") as play, patch.object(w.note_sounds[0], "stop") as stop:
+            w.play_room_note(1)
+            play.assert_not_called()
+            w.engine.output.setMuted(False)
+            w.play_room_note(1)
+            play.assert_called_once()
+            w.engine.output.setMuted(True)
+            stop.assert_called()
+            w.engine.set_volume(0)
+            w.engine.output.setMuted(False)
+            w.play_room_note(1)
+            play.assert_called_once()
 
     def test_gallery_and_float_share_one_player(self):
         w = self.w

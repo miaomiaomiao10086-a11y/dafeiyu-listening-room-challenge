@@ -1,6 +1,6 @@
 import sys
 
-from PySide6.QtCore import QSettings, QSignalBlocker, Qt, QUrl
+from PySide6.QtCore import QSettings, QSignalBlocker, Qt, QTimer, QUrl
 from PySide6.QtGui import QShortcut, QKeySequence
 from PySide6.QtMultimedia import QSoundEffect
 from PySide6.QtWidgets import (QApplication, QFrame, QHBoxLayout, QMainWindow, QPushButton,
@@ -94,10 +94,20 @@ class Window(QMainWindow):
         self.header.insertWidget(self.header.indexOf(self.float_btn), self.card_button)
         self.explore_button.clicked.connect(self.toggle_exploring)
         self.room.game_button.clicked.connect(self.toggle_room_game)
-        self.stage.room_status_changed.connect(self.room.game_status.setText)
+        self.room.melody_button.clicked.connect(self.toggle_melody)
+        self.stage.room_status_changed.connect(self.show_room_status)
         self.stage.room_activity_changed.connect(self.sync_room_activity)
         self.note_sounds = []
-        self.stage.room_note_collected.connect(self.play_room_note)
+        self.collected_notes = []
+        self.melody_timer = QTimer(self)
+        self.melody_timer.setSingleShot(True)
+        self.melody_timer.setTimerType(Qt.PreciseTimer)
+        self.melody_timer.timeout.connect(self.play_next_note)
+        self.melody = ()
+        self.beat = -1
+        self.stage.room_note_collected.connect(self.collect_room_note)
+        self.engine.output.volumeChanged.connect(self.sync_note_output)
+        self.engine.output.mutedChanged.connect(self.sync_note_output)
         self.navigate(0)
 
     def navigate(self, index):
@@ -120,13 +130,61 @@ class Window(QMainWindow):
                     tone = QSoundEffect(self)
                     tone.setSource(QUrl.fromLocalFile(str(ROOT / "audio" / f"note-{index}.wav")))
                     self.note_sounds.append(tone)
+                self.sync_note_output()
             self.stage.start_room_game()
 
+    def sync_note_output(self):
+        output = self.engine.output
+        for tone in self.note_sounds:
+            tone.setVolume(0.45 * output.volume())
+            if output.isMuted() or not output.volume():
+                tone.stop()
+
+    def collect_room_note(self, number):
+        self.collected_notes.append(number)
+        self.play_room_note(number)
+
     def play_room_note(self, number):
-        if 1 <= number <= len(self.note_sounds) and not self.engine.output.isMuted():
-            tone = self.note_sounds[number - 1]
-            tone.setVolume(0.45 * self.engine.output.volume())
-            tone.play()
+        output = self.engine.output
+        if 1 <= number <= len(self.note_sounds) and not output.isMuted() and output.volume():
+            self.note_sounds[number - 1].play()
+
+    def toggle_melody(self):
+        if self.melody:
+            self.stop_melody()
+        elif self.stage.room_game_complete and len(self.collected_notes) == 3:
+            self.stop_melody()  # Silence the collection chime before the first beat.
+            a, b, c = self.collected_notes
+            self.melody = (a, b, c, b, c, a)
+            self.room.melody_button.setText("停止小曲")
+            self.play_next_note()
+
+    def play_next_note(self):
+        self.beat += 1
+        if self.beat >= len(self.melody):
+            self.stop_melody()
+            return
+        self.play_room_note(self.melody[self.beat])
+        self.show_room_status(self.stage.room_status)
+        # Each three-note phrase ends on a held beat. Leave the last sample time to fade.
+        self.melody_timer.start(560 if self.beat in (2, 5) else 280)
+
+    def stop_melody(self):
+        self.melody_timer.stop()
+        self.melody = ()
+        self.beat = -1
+        for tone in self.note_sounds:
+            tone.stop()
+        self.room.melody_button.setText("听小曲")
+        self.show_room_status(self.stage.room_status)
+
+    def show_room_status(self, text):
+        if self.melody:
+            notes = "  ".join(f"【{n}】" if i == self.beat else str(n) for i, n in enumerate(self.melody))
+            text = f"3/3 · 海湾小调   {notes}"
+        elif self.stage.room_game_complete and text.startswith("3/3"):
+            text = "3/3 · 找齐啦！听听这三个音组成的小曲吧。"
+        self.room.game_status.setText(text)
 
     def sync_room_activity(self):
         exploring = self.stage.exploring
@@ -140,7 +198,11 @@ class Window(QMainWindow):
             widget.setVisible(not exploring)
         for widget in (self.room.game_button, self.room.game_status, self.room.walk_play, self.room.walk_next):
             widget.setVisible(exploring)
-        self.room.game_status.setText(self.stage.room_status)
+        self.room.melody_button.setVisible(exploring and self.stage.room_game_complete)
+        if not self.stage.room_game_complete:
+            self.stop_melody()
+            self.collected_notes.clear()
+        self.show_room_status(self.stage.room_status)
         if self.stage.room_game_active:
             self.room.game_button.setText("结束本局")
         elif self.stage.room_game_complete:
@@ -175,6 +237,7 @@ class Window(QMainWindow):
 
     def closeEvent(self, event):
         self.closing = True
+        self.stop_melody()
         self.desktop.save_preferences()
         self.prefs.setValue("model/yaw", round(self.stage.view_yaw) % 360)
         self.prefs.setValue("scene", self.room.scene.currentData())

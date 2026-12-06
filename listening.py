@@ -70,6 +70,11 @@ class Listening(QWidget):
         self.game_button.setToolTip("在起居室找齐三枚音符")
         self.game_button.hide()
         actions.addWidget(self.game_button)
+        self.melody_button = QPushButton("听小曲", objectName="primary")
+        self.melody_button.setMinimumWidth(80)  # Keep the score still when the label changes.
+        self.melody_button.setToolTip("用本局找到的三个音演奏一段小曲，再点一次停止")
+        self.melody_button.hide()
+        actions.addWidget(self.melody_button)
         self.game_status = label(name="small", wrap=True)
         self.game_status.setAccessibleName("房间漫游进度")
         self.game_status.hide()
