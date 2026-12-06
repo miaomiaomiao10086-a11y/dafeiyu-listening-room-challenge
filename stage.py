@@ -15,7 +15,8 @@ from PySide6.QtGui import (
 from PySide6.QtWidgets import QApplication, QMenu, QSizePolicy, QWidget
 from model_renderer import model_renderer
 from performance_tools import Beat
-from room_walk import (FREE, FRONT_MASK, RoomWalk, body_height, distance, marker_center,
+from room_lighting import RoomLighting, footprints
+from room_walk import (FRONT_MASK, RoomWalk, body_height, note_hit,
                        paint_markers, project, unproject, view_rect, walkable)
 
 
@@ -78,7 +79,8 @@ class Stage(QWidget):
         self._floating = False
         self.room_walk = None
         self._last_walk_tick = 0.
-        self._rest_feet = {}
+        self._room_lighting = RoomLighting()
+        self._hover_floor = None
         self._clock = QTimer(self, interval=42)
         self._clock.timeout.connect(self._tick)
 
@@ -128,6 +130,8 @@ class Stage(QWidget):
         if self.exploring != enabled:
             before = self._room_state()
             self.room_walk = RoomWalk(self.view_yaw) if enabled else None
+            self.setMouseTracking(enabled)
+            self._clear_hover()
             self._last_walk_tick = time.monotonic()
             self._backdrop_key = None
             self._tap_press = None
@@ -158,10 +162,8 @@ class Stage(QWidget):
         view = self._room_view()
         target = unproject(QPointF(point), view)
         note = walk.note
-        marker_hit = (note is not None and
-                      (distance(marker_center(note, view), point) < 20 or
-                       distance(project(note, view), point) < 11))
-        if marker_hit:
+        self._clear_hover()
+        if note_hit(note, point, view):
             target = note
         elif self.character_at(point) == 0:
             walk.cancel_walk()
@@ -173,10 +175,9 @@ class Stage(QWidget):
             if self.reaction:
                 self.reaction = ""
                 self.performanceChanged.emit()
-            if not self.room_game_complete:
-                walk.status = walk.hint() if walk.game else FREE
+            walk.status = walk.guidance()
         else:
-            walk.status = walk.hint() if walk.game else "这里不能落脚。试试厨房和电视柜前的空地。"
+            walk.status = walk.guidance() if walk.game or self.room_game_complete else "这里不能落脚。试试厨房和电视柜前的空地。"
         self.room_status_changed.emit(self.room_status)
         self._sync_timer()
         self.update()
@@ -300,6 +301,16 @@ class Stage(QWidget):
         self.viewYawChanged.emit(yaw)
         self.update()
 
+    def _clear_hover(self):
+        if self._hover_floor is not None:
+            self._hover_floor = None
+            self.update()
+        self.unsetCursor()
+
+    def leaveEvent(self, event):
+        self._clear_hover()
+        super().leaveEvent(event)
+
     def wheelEvent(self, event):
         delta = event.angleDelta().y() or event.angleDelta().x()
         if delta:
@@ -331,6 +342,19 @@ class Stage(QWidget):
         super().mousePressEvent(event)
 
     def mouseMoveEvent(self, event):
+        if self.exploring and not event.buttons():
+            point = event.position()
+            view = self._room_view()
+            floor = unproject(point, view)
+            if note_hit(self.room_walk.note, point, view) or self.character_at(point) == 0:
+                self._clear_hover()
+                self.setCursor(Qt.CursorShape.PointingHandCursor)
+            elif walkable(floor):
+                self._hover_floor = floor
+                self.setCursor(Qt.CursorShape.PointingHandCursor)
+                self.update()
+            else:
+                self._clear_hover()
         if self._tap_press is not None and event.buttons() & Qt.MouseButton.LeftButton:
             offset = event.position().x() - self._tap_press.x()
             if self._orbit_drag or abs(offset) >= QApplication.startDragDistance():
@@ -426,7 +450,7 @@ class Stage(QWidget):
                 self._backdrop_key = key
             painter.drawPixmap(0, 0, self._backdrop)
             if self.exploring:
-                paint_markers(painter, self.room_walk, self._room_view())
+                paint_markers(painter, self.room_walk, self._room_view(), self._hover_floor)
             else:
                 self._paint_record(painter, now)
         self._paint_cast(painter, now)
@@ -441,6 +465,7 @@ class Stage(QWidget):
         p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
         photo = self._room_photo
         if self.exploring:
+            p.fillRect(self.rect(), QColor("#e3dac9"))
             p.drawPixmap(self._room_view(), photo, QRectF(photo.rect()))
             p.restore()
             return
@@ -590,8 +615,11 @@ class Stage(QWidget):
         dx = dy = tilt = turn = 0.0
         if self.playing:
             sway = math.sin(now * 2.55)
-            dy = -abs(sway) * h * (.004 + self.level * .022)
-            tilt = sway * (1.0 + self.level * 2)
+            if self.exploring:
+                tilt = sway * (.35 + self.level * .65)
+            else:
+                dy = -abs(sway) * h * (.004 + self.level * .022)
+                tilt = sway * (1.0 + self.level * 2)
         if self.reaction and 0 <= elapsed < 4.6:
             pulse = math.sin(math.pi * elapsed / 4.6)
             if self.reaction == "hello":
@@ -628,31 +656,34 @@ class Stage(QWidget):
         ratio = min(w * .82 / face.width(), cap / face.height())
         width, height = face.width() * ratio, face.height() * ratio
         local = QRectF(-width / 2, -height, width, height)
-        foot_x, foot_y, span = self._ground_contact(face)
+        artwork = face
         if walk:
-            # Centre the skeleton on the standing footprint. Tracking the active
-            # shoe would pull the whole body sideways on every change of support.
-            sector = round(self.display_yaw / 15) * 15 % 360
-            if sector not in self._rest_feet:
-                self._rest_feet[sector] = self._ground_contact(self.model.frame(sector))
-            sole_x, sole_y, _ = self._rest_feet[sector]
+            centre, sole_y, feet = footprints(self.display_yaw, walk.phase,
+                                              walk.stride if walk.path else 0.,
+                                              self.model.backend == "fallback")
+            light = self._room_lighting
+            light.prepare(face, walk.position, height*self.devicePixelRatioF())
+            light.paint_floor(p, anchor + QPointF(dx, 0), height, feet, max(0., -dy/height))
+            artwork = light.actor
             floor += (1 - sole_y)*height
-            origin_x -= (sole_x - .5)*width
+            origin_x -= centre*width
         rect = local.translated(origin_x, floor)
         p.save()
-        p.setPen(Qt.PenStyle.NoPen)
-        p.setBrush(QColor(92, 68, 48, 31))
-        contact = QPointF(origin_x + dx + (foot_x - .5) * width, floor + (foot_y - 1) * height)
-        p.drawEllipse(contact, width * (.045 + .72 * span), max(2.0, height * .012))
+        if not walk:
+            foot_x, foot_y, span = self._ground_contact(face)
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(QColor(92, 68, 48, 31))
+            contact = QPointF(origin_x + dx + (foot_x - .5) * width, floor + (foot_y - 1) * height)
+            p.drawEllipse(contact, width * (.045 + .72 * span), max(2.0, height * .012))
         p.translate(origin_x + dx, floor + dy)
         p.rotate(tilt)
-        p.drawPixmap(local, face, QRectF(face.rect()))
+        p.drawPixmap(local, artwork, QRectF(artwork.rect()))
         self._hit_shapes.append((0, p.worldTransform(), local, face))
         p.restore()
 
         if walk:
             p.save()
-            p.setClipRect(rect.adjusted(-10,-14,10,8), Qt.ClipOperation.IntersectClip)
+            p.setClipRect(rect.adjusted(-10,-14,10,.25*height), Qt.ClipOperation.IntersectClip)
             p.translate(view.topLeft())
             p.scale(view.width()/1400, view.height()/1000)
             p.setClipPath(FRONT_MASK, Qt.ClipOperation.IntersectClip)

@@ -9,7 +9,7 @@ from gait import CONTACT, HALF_STEP
 
 # Orthographic height in model_renderer. One stance sweep displaces two half steps.
 TRAVEL_PER_CYCLE = (2 * HALF_STEP / CONTACT) / 1.032
-CYCLES_PER_SECOND = 1.4
+CYCLES_PER_SECOND = 1.65
 
 
 def polygon(coords):
@@ -28,7 +28,8 @@ PORTALS = tuple(QPointF(x, y) for x,y in
                  (340,691),(282,727)])
 HOME = QPointF(395,657)
 NOTES = ((QPointF(247,635),"厨房窗边"), (QPointF(777,659),"电视柜前"), (QPointF(284,730),"沙发旁"))
-FREE = "点地板上的空处，大肥鱼会走过去。"
+FREE = "移动鼠标找落脚点，点击地板让她走过去。"
+FINISH = "3/3 · 找齐了！点「听小曲」，听听刚才的三个音。"
 
 
 def distance(a, b):
@@ -72,9 +73,19 @@ def route(start, goal):
 
 def view_rect(w, h):
     # Both the furniture masks and the click map use this exact source-to-widget transform.
-    scale = max(w / 1400, h / 1000, min(w / 1120, h / 520))
+    # Keep the entire interactive strip reachable even in portrait / ultrawide windows.
+    # Where cover would remove a destination, centre the image on a solid matte.
+    scale = min(w / 860, h / 365, max(w / 1400, h / 1000, min(w / 1120, h / 520)))
     left = min(0., max(w - 1400*scale, w/2 - 545*scale))
     top = min(0., max(h - 1000*scale, h/2 - 619*scale))
+    if scale * 1400 < w:
+        left = (w - 1400*scale)/2
+    else:
+        left = max(left, -45*scale)  # 32 photo pixels before the leftmost floor vertex
+    if scale * 1000 < h:
+        top = (h - 1000*scale)/2
+    else:
+        top = max(top, -415*scale)
     return QRectF(left, top, 1400*scale, 1000*scale)
 
 
@@ -108,6 +119,11 @@ class RoomWalk:
     def note(self):
         return NOTES[self.collected][0] if self.game else None
 
+    def guidance(self):
+        if self.game:
+            return self.hint()
+        return FINISH if self.collected == len(NOTES) else FREE
+
     def cancel_walk(self):
         self.path = []
         self.destination = None
@@ -131,6 +147,11 @@ class RoomWalk:
         steps = route(self.position, point)
         if not steps:
             return False
+        # Redirecting to the opposite side should turn the body first. Carrying
+        # its old speed along the new path makes it slide backwards.
+        previous = self.path[0] - self.position if self.path else None
+        if previous is not None and QPointF.dotProduct(previous, steps[0] - self.position) < 0:
+            self.speed = self.stride = 0.
         self.path = steps
         self.destination = QPointF(point)
         return True
@@ -166,7 +187,7 @@ class RoomWalk:
                     self.collected += 1
                     if self.collected == len(NOTES):
                         self.game = False
-                        self.status = "3/3 · 三枚音符都找到啦！可以再玩一局，也可以继续散步。"
+                        self.status = FINISH
                     else:
                         self.status = self.hint()
 
@@ -175,13 +196,33 @@ def marker_center(point, view):
     return project(point, view) - QPointF(0, max(12., min(21., view.width()*.02)))
 
 
-def paint_markers(p, walk, view):
+def note_hit(note, point, view):
+    return note is not None and (distance(marker_center(note, view), point) < 20 or
+                                 distance(project(note, view), point) < 11)
+
+
+def paint_markers(p, walk, view, hover=None):
     p.save()
     if walk.destination is not None:
+        # Anchor the dotted line to the goal so the dots stay fixed as she approaches.
+        path = QPainterPath(project(walk.destination, view))
+        for point in reversed(walk.path[:-1]):
+            path.lineTo(project(point, view))
+        path.lineTo(project(walk.position, view))
+        pen = QPen(QColor(38, 85, 69, 165), 2.6, Qt.PenStyle.CustomDashLine, Qt.PenCapStyle.RoundCap)
+        pen.setDashPattern([.25, 3.6])
+        p.setPen(pen)
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        p.drawPath(path)
         foot = project(walk.destination, view)
         p.setBrush(QColor(252,244,199,105))
         p.setPen(QPen(QColor("#427768"),1.5))
         p.drawEllipse(foot, 9, 3.4)
+    if hover is not None and walkable(hover):
+        foot = project(hover, view)
+        p.setBrush(QColor(255, 254, 235, 145))
+        p.setPen(QPen(QColor("#226451"), 1.5))
+        p.drawEllipse(foot, 10., 4.)
     if walk.note is not None:
         base = project(walk.note, view)
         center = marker_center(walk.note, view)
