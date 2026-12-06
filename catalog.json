@@ -1,0 +1,98 @@
+[
+  {
+    "id": "fish",
+    "name": "大肥鱼",
+    "short": "你一点，她就从桌角转过身来。",
+    "description": "早期三视图桌宠能跟随鼠标、蹦跳和聊天。本版保留蓝发、白围裙与鲸鱼纹样，用 002 模型从正面到背面连续转向。",
+    "era": "桌面版",
+    "kind": "主角",
+    "partner": false,
+    "image": "model/fallback/000.png",
+    "origin": "大肥鱼接入QQ。配图为本版 002 或实机画面。",
+    "entry": "fish"
+  },
+  {
+    "id": "harness",
+    "name": "大肥鱼 · 桌面独立模式",
+    "short": "只想让她待在桌角时，就用这个入口。",
+    "description": "桌面“大肥鱼桌宠（独立模式）”快捷方式调用 dsh-pet 的 standalone.js。这是基于 Harness 的另一条运行路线，和三视图 Python 桌宠分别保存。",
+    "era": "DSH 独立版",
+    "kind": "本机入口",
+    "partner": false,
+    "image": "model/fallback/045.png",
+    "origin": "DeepSeek Harness。配图为本版 002 或实机画面。",
+    "entry": "harness"
+  },
+  {
+    "id": "live",
+    "name": "大肥鱼的房间 · 实时版",
+    "short": "桌角的小人有了一间可以进去看看的房间。",
+    "description": "原有网页房间由本机服务提供，已找到实时页、换装页和本地桥接程序。快捷方式请求 localhost 的 /live；服务未启动时可以先在原工程查看文件。",
+    "era": "本机房间",
+    "kind": "实时房间",
+    "partner": false,
+    "image": "assets/room.jpg",
+    "origin": "大肥鱼接入QQ。配图为自建起居室。",
+    "entry": "live"
+  },
+  {
+    "id": "interior",
+    "name": "日常之间 · 互动房间",
+    "short": "先摆好餐桌和沙发，再给大肥鱼留个位置。",
+    "description": "早期房间模型接着做成了能切换视角、打开门和体验漫游的互动版。同听室采用这一系列中 Blender 实际渲染的空客厅。",
+    "era": "2026.11",
+    "kind": "室内模型",
+    "partner": false,
+    "image": "assets/room-plan.jpg",
+    "origin": "room_render_20261118 / home_interactive_20261118。配图为自建起居室。",
+    "entry": "interior"
+  },
+  {
+    "id": "daily",
+    "name": "大肥鱼的家 · 六种日常",
+    "short": "写一会儿字，放下笔，再从书房走出去。",
+    "description": "可安排吃饭、学习、看电视、玩手机、刷短视频和睡觉。角色在房间里移动，也可以让她按顺序过一天。",
+    "era": "2026.11",
+    "kind": "生活场景",
+    "partner": false,
+    "image": "assets/room-walk-preview.png",
+    "origin": "home_daily_life。配图为本版 002 或实机画面。",
+    "entry": "daily"
+  },
+  {
+    "id": "studio",
+    "name": "大肥鱼 · 造型工作室",
+    "short": "绕到侧面，看得出头发和衣裙的厚度。",
+    "description": "从最早的建模尝试、重制稿一路留到工作室 V3、V4、V5。V5 目录内有 Blender 和 GLB 模型，以及可旋转查看的本地预览。",
+    "era": "工作室 V1–V5",
+    "kind": "造型迭代",
+    "partner": false,
+    "image": "model/fallback/090.png",
+    "origin": "da_fei_yu_20261121 → refined → studio_v3 / v4 / v5。配图为本版 002 或实机画面。",
+    "entry": "studio"
+  },
+  {
+    "id": "costumes",
+    "name": "大肥鱼 · 换装手记",
+    "short": "出门送信，夜里回家，她有不同的衣服。",
+    "description": "从 001 到 002，重点调整了后脑和肩背处的发束。后续为她设计过领航员、邮差与居家服。这张背面视图展示的是本次采用的 002 女仆造型。",
+    "era": "Tripo 001–009",
+    "kind": "换装档案",
+    "partner": false,
+    "image": "model/fallback/180.png",
+    "origin": "大肥鱼_Tripo版本库。配图为本版 002 或实机画面。",
+    "entry": "costumes"
+  },
+  {
+    "id": "mobile",
+    "name": "大肥鱼 · 随身学习伙伴",
+    "short": "做听力时她安静等着，完成练习再庆祝。",
+    "description": "她先在手机日程网页陪着看安排，后来带着待机、摸摸和庆祝动作进入学习站。这里以 002 的转面图回顾这段经历。",
+    "era": "2026.10",
+    "kind": "网页陪伴",
+    "partner": false,
+    "image": "model/fallback/315.png",
+    "origin": "手机日程网页 / 移动学习站。配图为本版 002 或实机画面。",
+    "entry": "mobile"
+  }
+]
